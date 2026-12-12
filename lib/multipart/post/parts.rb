@@ -9,6 +9,30 @@
 module Multipart
   module Post
     module Parts
+      HEADER_NAME_TOKEN = /\A[!#$%&'*+.^_`|~0-9A-Za-z-]+\z/
+
+      # Rejects line breaks and escapes backslashes and double quotes so that a
+      # value cannot terminate a quoted parameter or start a new header line.
+      def self.escape_header_value(value)
+        string = value.to_s
+        raise ArgumentError, "CR/LF in MIME header" if string.match?(/[\r\n]/)
+        string.gsub(/[\\"]/) { |char| "\\#{char}" }
+      end
+
+      def self.validate_header_name(name)
+        string = name.to_s
+        unless string.match?(HEADER_NAME_TOKEN)
+          raise ArgumentError, "Invalid MIME header name: #{string.inspect}"
+        end
+        string
+      end
+
+      def self.validate_boundary(boundary)
+        string = boundary.to_s
+        raise ArgumentError, "CR/LF in MIME header" if string.match?(/[\r\n]/)
+        string
+      end
+
       module Part
         def self.new(boundary, name, value, headers = {})
           headers ||= {} # avoid nil values
@@ -55,10 +79,10 @@ module Multipart
         # @param headers [Hash] Content-Type is used, if present.
         def build_part(boundary, name, value, headers = {})
           part = String.new
-          part << "--#{boundary}\r\n"
-          part << "Content-ID: #{headers["Content-ID"]}\r\n" if headers["Content-ID"]
-          part << "Content-Disposition: form-data; name=\"#{name.to_s}\"\r\n"
-          part << "Content-Type: #{headers["Content-Type"]}\r\n" if headers["Content-Type"]
+          part << "--#{Parts.validate_boundary(boundary)}\r\n"
+          part << "Content-ID: #{Parts.escape_header_value(headers["Content-ID"])}\r\n" if headers["Content-ID"]
+          part << "Content-Disposition: form-data; name=\"#{Parts.escape_header_value(name)}\"\r\n"
+          part << "Content-Type: #{Parts.escape_header_value(headers["Content-Type"])}\r\n" if headers["Content-Type"]
           part << "\r\n"
           part << "#{value}\r\n"
         end
@@ -96,23 +120,25 @@ module Multipart
           content_disposition = opts.delete("Content-Disposition") || "form-data"
 
           part = String.new
-          part << "--#{boundary}\r\n"
-          part << "Content-Disposition: #{content_disposition}; name=\"#{name.to_s}\"; filename=\"#{filename}\"\r\n"
-          part << "Content-Length: #{content_len}\r\n"
+          part << "--#{Parts.validate_boundary(boundary)}\r\n"
+          part << "Content-Disposition: #{Parts.escape_header_value(content_disposition)}; " \
+                  "name=\"#{Parts.escape_header_value(name)}\"; " \
+                  "filename=\"#{Parts.escape_header_value(filename)}\"\r\n"
+          part << "Content-Length: #{Integer(content_len)}\r\n"
           if content_id = opts.delete("Content-ID")
-            part << "Content-ID: #{content_id}\r\n"
+            part << "Content-ID: #{Parts.escape_header_value(content_id)}\r\n"
           end
 
           if opts["Content-Type"] != nil
-            part <<  "Content-Type: " + opts["Content-Type"] + "\r\n"
+            part << "Content-Type: #{Parts.escape_header_value(opts["Content-Type"])}\r\n"
           else
-            part << "Content-Type: #{type}\r\n"
+            part << "Content-Type: #{Parts.escape_header_value(type)}\r\n"
           end
 
-          part << "Content-Transfer-Encoding: #{trans_encoding}\r\n"
+          part << "Content-Transfer-Encoding: #{Parts.escape_header_value(trans_encoding)}\r\n"
 
           opts.each do |k, v|
-            part << "#{k}: #{v}\r\n"
+            part << "#{Parts.validate_header_name(k)}: #{Parts.escape_header_value(v)}\r\n"
           end
 
           part << "\r\n"
